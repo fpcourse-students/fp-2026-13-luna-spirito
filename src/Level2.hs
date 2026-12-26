@@ -22,7 +22,7 @@ principalPair :: Expr -> Either String (Env, Ty)
 principalPair expr = runInfer do
   let frees = freeVars expr
   let freesMap = Map.fromSet (const ()) frees
-  bound <- for freesMap \_ -> fresh
+  bound <- for freesMap $ const fresh
   let env = Env bound
   outT <- fresh
   eqs <- equations env expr outT

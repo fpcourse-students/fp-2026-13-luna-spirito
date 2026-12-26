@@ -61,7 +61,10 @@ inTy x = go where
 
 unify :: forall m. MonadError String m => Ty -> Ty -> m SubstTy
 unify aTy bTy = case (aTy, bTy) of
-  (TVar a, TVar b) | a == b -> pure mempty
+  (TVar a, TVar b)
+    | a == b -> pure mempty
+    | a < b -> pure $ substTyOf [(b, TVar a)]
+    | a > b -> pure $ substTyOf [(a, TVar b)]
   (TVar a, b) -> do
     ensureNotIn a b
     pure $ substTyOf [(a, b)]
