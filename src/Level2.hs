@@ -8,6 +8,7 @@ import Syntax
 import Types
 import Level1 (equations, solve)
 import MetaUtils (todo)
+import Data.Traversable (for)
 
 
 -- 2.1. Главная пара открытого терма.
@@ -18,8 +19,15 @@ import MetaUtils (todo)
 -- Связанные имена в результирующий контекст не попадают.
 
 principalPair :: Expr -> Either String (Env, Ty)
-principalPair = todo "principalPair"
-
+principalPair expr = runInfer do
+  let frees = freeVars expr
+  let freesMap = Map.fromSet (const ()) frees
+  bound <- for freesMap $ const fresh
+  let env = Env bound
+  outT <- fresh
+  eqs <- equations env expr outT
+  subst <- solve eqs
+  pure (appSubstEnv subst env, appSubstTy subst outT)
 
 -- 2.2. Вычисление с замыканиями.
 --
@@ -58,6 +66,14 @@ eval term env = case term of
   If cond yes no -> eval cond env >>= \case
     Boolean flag -> eval (if flag then yes else no) env
     other -> throwError ("Ожидалось условие типа Bool, получено " <> show other)
-  Var _ -> todo "eval.Var"
-  Lam _ _ -> todo "eval.Lam"
-  App _ _ -> todo "eval.App"
+  Var x -> case Map.lookup x env of
+    Nothing -> throwError ("Свободная переменная: " <> x)
+    Just v -> pure v
+  Lam x body -> pure $ Closure x env body
+  App f a -> do
+    f' <- eval f env
+    case f' of
+      Closure x env' body -> do
+        a' <- eval a env
+        eval body (Map.insert x a' env')
+      _ -> throwError ("Попытка вызова не-замыкания: " <> show f')

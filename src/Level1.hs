@@ -8,6 +8,8 @@ import Data.Set qualified as Set
 import Syntax
 import Types
 import MetaUtils (todo)
+import Control.Monad (when, foldM)
+import Data.Functor (($>))
 
 
 -- 1.1. Построение ограничений.
@@ -26,18 +28,64 @@ equations env@(Env types) term expected = case term of
   Var name -> case Map.lookup name types of
     Nothing -> throwError ("Свободная переменная: " <> name)
     Just ty -> pure [(expected, ty)]
-  Lam _ _ -> todo "equations.Lam"
-  App _ _ -> todo "equations.App"
-  If {} -> todo "equations.If"
-
+  Lam n body -> do
+    aTy <- fresh
+    bTy <- fresh
+    bodyEqs <- equations (Env $ Map.insert n aTy types) body bTy
+    pure $ (expected, aTy :-> bTy):bodyEqs
+  App f a -> do
+    aTy <- fresh
+    bTy <- fresh
+    l <- equations env f (aTy :-> bTy)
+    r <- equations env a aTy
+    pure $ (expected, bTy):(l++r)
+  If cond a b -> do
+    cE <- equations env cond TBool
+    aTy <- fresh
+    cA <- equations env a aTy
+    cB <- equations env b aTy
+    pure $ (expected, aTy):(cE++cA++cB)
 
 -- 1.2. Главный унификатор.
 --
 -- Найдите наиболее общий унификатор двух типов. Если его нет,
 -- сообщите причину отказа.
 
-unify :: MonadError String m => Ty -> Ty -> m SubstTy
-unify = todo "unify"
+inTy :: TyName -> Ty -> Bool
+inTy x = go where
+  go = \case
+    TVar y -> x == y
+    a :-> b -> go a || go b
+    TInt -> False
+    TBool -> False
+
+unify :: forall m. MonadError String m => Ty -> Ty -> m SubstTy
+unify aTy bTy = case (aTy, bTy) of
+  (TVar a, TVar b)
+    | a == b -> pure mempty
+    | a < b -> pure $ substTyOf [(b, TVar a)]
+    | a > b -> pure $ substTyOf [(a, TVar b)]
+  (TVar a, b) -> do
+    ensureNotIn a b
+    pure $ substTyOf [(a, b)]
+  (a, TVar b) -> do
+    ensureNotIn b a
+    pure $ substTyOf [(b, a)]
+  (al :-> ar, bl :-> br) -> do
+    u2 <- unify ar br
+    u1 <- unify (appSubstTy u2 al) (appSubstTy u2 bl)
+    pure $ u1 <> u2
+  (al :-> ar, b) -> unify b (al :-> ar)
+  (TInt, TInt) -> pure mempty
+  (TInt, b) -> err TInt b
+  (TBool, TBool) -> pure mempty
+  (TBool, b) -> err TBool b
+  where
+    err :: (Show a, Show b) => a -> b -> m c
+    err a b = throwError $ "Unable to unify " ++ show a ++ " with " ++ show b
+
+    ensureNotIn a b =
+      when (inTy a b) $ err a b
 
 
 -- 1.3. Решение системы уравнений.
@@ -47,8 +95,11 @@ unify = todo "unify"
 -- В Types даны применение и композиция подстановок.
 
 solve :: MonadError String m => [Equation] -> m SubstTy
-solve = todo "solve"
-
+solve = foldM
+  (\s (a, b) -> do
+    u <- unify (appSubstTy s a) (appSubstTy s b)
+    pure $ u <> s)
+  mempty
 
 -- 1.4. Главный тип замкнутого терма.
 --
@@ -56,5 +107,8 @@ solve = todo "solve"
 -- к типу корня. Если у терма нет типа, верните ошибку.
 
 inferClosed :: Expr -> Either String Ty
-inferClosed _term = runInfer do
-  todo "inferClosed"
+inferClosed term = runInfer do
+  outT <- fresh
+  eqs <- equations (envOf []) term outT
+  subst <- solve eqs
+  pure $ appSubstTy subst outT
